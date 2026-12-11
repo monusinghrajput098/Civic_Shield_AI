@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Ban,
@@ -46,6 +46,14 @@ export function IncidentDetailDrawer({ incident, onClose, onUpdated }: IncidentD
   const [csatComment, setCsatComment] = useState<string>(incident?.csatComment ?? '');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    setCsatStars(incident?.csatRating ?? 5);
+    setCsatComment(incident?.csatComment ?? '');
+    setRejectOpen(false);
+    setRejectReason('');
+    setErrorMsg(null);
+  }, [incident?.id, incident?.csatRating, incident?.csatComment]);
+
   if (!incident) return null;
 
   const deadline = formatDeadlineCountdown(incident.scheduledDeadline, incident.status);
@@ -59,8 +67,8 @@ export function IncidentDetailDrawer({ incident, onClose, onUpdated }: IncidentD
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Update failed');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Update failed');
       onUpdated(data.incident);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Update failed');

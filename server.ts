@@ -34,11 +34,13 @@ async function startServer() {
   });
 
   app.get('/api/config', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const mapsApiKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
     res.json({ mapsApiKey });
   });
 
   app.get('/api/workspace', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json(civicStore.getSnapshot());
   });
 
@@ -348,6 +350,10 @@ async function startServer() {
       civicStore.runSlaEscalationSweep();
     }
   }, 60_000);
+
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

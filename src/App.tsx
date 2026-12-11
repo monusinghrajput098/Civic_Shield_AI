@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Ban,
@@ -184,27 +184,60 @@ export default function App() {
     );
   }, []);
 
-  const fetchWorkspace = useCallback(async () => {
+  const configLoadedRef = useRef(Boolean(mapsApiKey));
+
+  const fetchWorkspace = useCallback(async (isManualRetry = false) => {
     try {
       setLoadError(null);
-      const [wsRes, cfgRes] = await Promise.all([
-        fetch('/api/workspace'),
-        mapsApiKey ? Promise.resolve(null) : fetch('/api/config'),
-      ]);
-      if (!wsRes.ok) throw new Error('Failed to load operational workspace.');
-      const wsData = (await wsRes.json()) as WorkspaceSnapshot;
+      if (isManualRetry) setLoading(true);
+
+      let wsData: WorkspaceSnapshot | null = null;
+      let lastErrorMsg = 'Failed to load operational workspace.';
+      const retryDelays = [0, 500, 1000, 1800];
+
+      for (let attempt = 0; attempt < retryDelays.length; attempt++) {
+        if (retryDelays[attempt] > 0) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+        }
+        try {
+          const wsRes = await fetch('/api/workspace', { cache: 'no-store' });
+          const contentType = wsRes.headers.get('content-type') || '';
+          if (wsRes.ok && contentType.includes('application/json')) {
+            wsData = (await wsRes.json()) as WorkspaceSnapshot;
+            break;
+          }
+          lastErrorMsg =
+            wsRes.status >= 500
+              ? `Operations backend is restarting (HTTP ${wsRes.status}).`
+              : `Unexpected workspace response (HTTP ${wsRes.status}).`;
+        } catch (err) {
+          lastErrorMsg = err instanceof Error ? err.message : 'Network error loading workspace.';
+        }
+      }
+
+      if (!wsData) {
+        throw new Error(lastErrorMsg);
+      }
       setSnapshot(wsData);
 
-      if (cfgRes && cfgRes.ok) {
-        const cfg = (await cfgRes.json()) as { mapsApiKey?: string };
-        if (cfg.mapsApiKey) setMapsApiKey(cfg.mapsApiKey);
+      if (!configLoadedRef.current) {
+        try {
+          const cfgRes = await fetch('/api/config', { cache: 'no-store' });
+          if (cfgRes.ok) {
+            const cfg = (await cfgRes.json()) as { mapsApiKey?: string };
+            if (cfg.mapsApiKey) setMapsApiKey(cfg.mapsApiKey);
+            configLoadedRef.current = true;
+          }
+        } catch {
+          // Non-fatal: Leaflet fallback remains available
+        }
       }
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Network error loading workspace.');
+      setLoadError(err instanceof Error ? err.message : 'Failed to load operational workspace.');
     } finally {
       setLoading(false);
     }
-  }, [mapsApiKey]);
+  }, []);
 
   useEffect(() => {
     void fetchWorkspace();
@@ -601,21 +634,35 @@ export default function App() {
                 </div>
                 <div className="h-72 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse" />
               </div>
-            ) : loadError || !snapshot ? (
+            ) : !snapshot ? (
               <div className="p-6 rounded-lg border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 text-center space-y-3">
                 <p className="text-sm font-semibold text-red-700 dark:text-red-400">
                   {loadError || 'Unable to load workspace'}
                 </p>
                 <button
                   type="button"
-                  onClick={() => fetchWorkspace()}
-                  className="px-4 py-2 text-xs font-medium rounded bg-slate-900 text-white"
+                  disabled={loading}
+                  onClick={() => void fetchWorkspace(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-60"
                 >
-                  Retry Connection
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                  {loading ? 'Connecting...' : 'Retry Connection'}
                 </button>
               </div>
             ) : (
               <>
+                {loadError && (
+                  <div className="p-3 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-300 flex items-center justify-between gap-2">
+                    <span>Sync warning: {loadError} Showing last loaded operational snapshot.</span>
+                    <button
+                      type="button"
+                      onClick={() => void fetchWorkspace(true)}
+                      className="underline font-medium shrink-0"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                )}
                 {activeTab === 'overview' && (
                   <div className="space-y-6">
                     {/* Command Overview Action Strip */}
