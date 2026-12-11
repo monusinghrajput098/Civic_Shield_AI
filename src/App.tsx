@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   Ban,
@@ -59,6 +59,67 @@ const NAV_ITEMS: { id: NavTab; label: string; icon: typeof LayoutDashboard }[] =
 ];
 
 const OFFLINE_SMS_STORAGE_KEY = 'civicshield_offline_sms_queue';
+const WORKSPACE_CACHE_KEY = 'civicshield_workspace_cache_v1';
+
+function readCachedWorkspace(): WorkspaceSnapshot | null {
+  try {
+    const raw = localStorage.getItem(WORKSPACE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WorkspaceSnapshot;
+    if (parsed && Array.isArray(parsed.incidents) && parsed.metrics) {
+      return parsed;
+    }
+  } catch {
+    // ignore corrupted cache
+  }
+  return null;
+}
+
+function writeCachedWorkspace(ws: WorkspaceSnapshot): void {
+  try {
+    localStorage.setItem(WORKSPACE_CACHE_KEY, JSON.stringify(ws));
+  } catch {
+    // ignore quota exceeded
+  }
+}
+
+class WorkspaceErrorBoundary extends Component<
+  { children: ReactNode; onReset: () => void },
+  { error: string | null }
+> {
+  constructor(props: { children: ReactNode; onReset: () => void }) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(err: Error) {
+    return { error: err?.message || 'Unexpected workspace rendering error.' };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="p-6 rounded-lg border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 space-y-3">
+          <h2 className="text-sm font-semibold text-red-700 dark:text-red-400">
+            Workspace view encountered an error
+          </h2>
+          <p className="text-xs text-slate-600 dark:text-slate-300">{this.state.error}</p>
+          <button
+            type="button"
+            onClick={() => {
+              this.setState({ error: null });
+              this.props.onReset();
+            }}
+            className="px-3 py-1.5 text-xs font-medium rounded bg-slate-900 text-white hover:bg-slate-800"
+          >
+            Reload Overview
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
@@ -66,8 +127,8 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(false);
   const [quotaBannerVisible, setQuotaBannerVisible] = useState(false);
 
-  const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(() => readCachedWorkspace());
+  const [loading, setLoading] = useState(() => !readCachedWorkspace());
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mapsApiKey, setMapsApiKey] = useState<string>(
     import.meta.env.VITE_GOOGLE_MAPS_API_KEY || ''
@@ -193,7 +254,7 @@ export default function App() {
 
       let wsData: WorkspaceSnapshot | null = null;
       let lastErrorMsg = 'Failed to load operational workspace.';
-      const retryDelays = [0, 500, 1000, 1800];
+      const retryDelays = [0, 450, 900, 1400, 2000, 2500];
 
       for (let attempt = 0; attempt < retryDelays.length; attempt++) {
         if (retryDelays[attempt] > 0) {
@@ -208,7 +269,7 @@ export default function App() {
           }
           lastErrorMsg =
             wsRes.status >= 500
-              ? `Operations backend is restarting (HTTP ${wsRes.status}).`
+              ? `Operations backend is starting up (HTTP ${wsRes.status}).`
               : `Unexpected workspace response (HTTP ${wsRes.status}).`;
         } catch (err) {
           lastErrorMsg = err instanceof Error ? err.message : 'Network error loading workspace.';
@@ -219,6 +280,7 @@ export default function App() {
         throw new Error(lastErrorMsg);
       }
       setSnapshot(wsData);
+      writeCachedWorkspace(wsData);
 
       if (!configLoadedRef.current) {
         try {
@@ -622,8 +684,19 @@ export default function App() {
 
           {/* Main Content Viewport */}
           <main className="flex-1 p-4 sm:p-6 max-w-[1400px] w-full mx-auto space-y-6">
+            <WorkspaceErrorBoundary onReset={() => setActiveTab('overview')}>
             {loading && !snapshot ? (
               <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">
+                      Civic Operations Command Workspace
+                    </h1>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Connecting to live operational records...
+                    </p>
+                  </div>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                   {[1, 2, 3, 4].map((k) => (
                     <div
@@ -1061,6 +1134,7 @@ export default function App() {
                 )}
               </>
             )}
+            </WorkspaceErrorBoundary>
           </main>
         </div>
       </div>
