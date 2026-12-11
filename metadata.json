@@ -1,0 +1,6 @@
+{
+  "name": "CivicShield AI",
+  "description": "Unified civic emergency response, automated department routing, live Google Maps operations, SLA escalation, risk analytics, and monthly email PDF reporting.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
